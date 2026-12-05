@@ -28,13 +28,14 @@ type ADFMark struct {
 
 // adfRenderer は ADF ノードツリーを Markdown に変換する
 type adfRenderer struct {
-	attachmentMap map[string]string     // media UUID → ファイル名
-	properties    []PageProperty        // details マクロから集めたページプロパティ（出現順）
-	seenProps     map[string]bool       // 収集済みの項目名
-	warnings      []string              // 変換時の警告（呼び出し側がログに出す）
-	files         []PageFile            // 本文と一緒にページのフォルダへ書き出すファイル（ロードマップの SVG など）
-	drawioSVG     drawioSVGFunc         // draw.io の図を SVG にする。nil なら SVG にせず PNG で表示する
-	drawioFiles   map[string]drawioFile // SVG にした draw.io の図（名前とページの ID）→ 書き出すファイル
+	attachmentMap map[string]string             // media UUID → ファイル名
+	properties    []PageProperty                // details マクロから集めたページプロパティ（出現順）
+	seenProps     map[string]bool               // 収集済みの項目名
+	warnings      []string                      // 変換時の警告（呼び出し側がログに出す）
+	files         []PageFile                    // 本文と一緒にページのフォルダへ書き出すファイル（ロードマップの SVG など）
+	drawioSVG     drawioSVGFunc                 // draw.io の図を SVG にする。nil なら SVG にせず PNG で表示する
+	drawioFiles   map[string]drawioFile         // SVG にした draw.io の図（名前とページの ID）→ 書き出すファイル
+	userName      func(accountID string) string // メンションの表示名を accountId から引く。nil なら accountId を出す
 }
 
 // drawioSVGFunc は draw.io の図（添付ファイル名）を、ページに直接埋め込める SVG にして返す。
@@ -44,8 +45,9 @@ type drawioSVGFunc func(diagramName, pageID string) ([]byte, error)
 
 // adfOptions は ADF の変換に渡す、ページごとの情報
 type adfOptions struct {
-	attachmentMap map[string]string // media UUID → ファイル名。添付一覧が不明なら nil
-	drawioSVG     drawioSVGFunc     // draw.io の図を SVG にする。nil なら SVG にせず PNG で表示する
+	attachmentMap map[string]string             // media UUID → ファイル名。添付一覧が不明なら nil
+	drawioSVG     drawioSVGFunc                 // draw.io の図を SVG にする。nil なら SVG にせず PNG で表示する
+	userName      func(accountID string) string // メンションの表示名が空のとき、accountId から表示名を引く。nil なら accountId を出す
 }
 
 // adfResult はページ本文の変換結果
@@ -82,7 +84,7 @@ func convertADFPageWith(adfJSON string, opts adfOptions) (adfResult, error) {
 	if err := json.Unmarshal([]byte(adfJSON), &root); err != nil {
 		return adfResult{}, fmt.Errorf("ADF JSONパースエラー: %w", err)
 	}
-	r := &adfRenderer{attachmentMap: opts.attachmentMap, drawioSVG: opts.drawioSVG}
+	r := &adfRenderer{attachmentMap: opts.attachmentMap, drawioSVG: opts.drawioSVG, userName: opts.userName}
 	md := strings.TrimSpace(r.renderNode(root, ""))
 	return adfResult{Markdown: md, Properties: r.properties, Warnings: r.warnings, Files: r.files}, nil
 }
@@ -881,14 +883,26 @@ func statusColors(color string) (bg, fg string) {
 	}
 }
 
+// renderMention はメンションを、テーマの .mention で表示する span にする。
+// 表示名（attrs.text）が空なら、accountId（attrs.id）から表示名を引く
 func (r *adfRenderer) renderMention(node ADFNode) string {
-	text := ""
+	text, id := "", ""
 	if node.Attrs != nil {
-		if t, ok := node.Attrs["text"].(string); ok {
-			text = t
+		text, _ = node.Attrs["text"].(string)
+		id, _ = node.Attrs["id"].(string)
+	}
+	if strings.TrimPrefix(strings.TrimSpace(text), "@") == "" {
+		if id == "" {
+			return ""
+		}
+		text = id
+		if r.userName != nil {
+			if name := r.userName(id); name != "" {
+				text = name
+			}
 		}
 	}
-	return "**" + text + "**"
+	return mentionHTML(strings.TrimSpace(text))
 }
 
 func (r *adfRenderer) renderEmoji(node ADFNode) string {
