@@ -196,6 +196,7 @@ func (c *Converter) Convert(xhtml string) (string, error) {
 			table.NewTablePlugin(),
 			strikethrough.NewStrikethroughPlugin(),
 			&taskListPlugin{},
+			&emphasisHTMLPlugin{},
 		),
 	)
 

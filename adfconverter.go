@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ADFNode は Atlas Doc Format のドキュメントノード
@@ -154,17 +155,7 @@ func (r *adfRenderer) renderBlockChildren(nodes []ADFNode, indent string) string
 	return strings.Join(parts, "\n\n")
 }
 
-// mdDelimiters はデリミタ系マークの正規順序（先頭が最外側）と対応デリミタ
-var mdDelimiters = []struct {
-	mark  string
-	delim string
-}{
-	{"strong", "**"},
-	{"em", "*"},
-	{"strike", "~~"},
-}
-
-// delimiterMarks は text ノードが持つデリミタ系マークを正規順序で返す。
+// delimiterMarks は text ノードが持つ強調のマーク（太字・斜体・取り消し線）を外側から順に返す。
 // code/link/subsup/underline を含むノードと text 以外のノードはグループ化対象外（ok=false）
 func delimiterMarks(node ADFNode) ([]string, bool) {
 	if node.Type != "text" {
@@ -180,17 +171,27 @@ func delimiterMarks(node ADFNode) ([]string, bool) {
 		}
 	}
 	var marks []string
-	for _, d := range mdDelimiters {
-		if present[d.mark] {
-			marks = append(marks, d.mark)
+	for _, k := range emphasisKinds {
+		if present[k.mark] {
+			marks = append(marks, k.mark)
 		}
 	}
 	return marks, true
 }
 
-// renderNonDelimiterText はデリミタ系マーク以外を適用したテキストを返す
-// （デリミタ系はグループ単位で renderInlineNodes が適用する）
-func (r *adfRenderer) renderNonDelimiterText(node ADFNode) string {
+// textColorOf はノードの textColor マークを返す（無いときは ok=false）
+func textColorOf(node ADFNode) (ADFMark, bool) {
+	for _, m := range node.Marks {
+		if m.Type == "textColor" {
+			return m, true
+		}
+	}
+	return ADFMark{}, false
+}
+
+// renderColorText は文字色のマークを適用したテキストを返す
+// （強調はまとまりの単位で renderInlineNodes が適用する）
+func (r *adfRenderer) renderColorText(node ADFNode) string {
 	text := node.Text
 	for i := len(node.Marks) - 1; i >= 0; i-- {
 		if node.Marks[i].Type == "textColor" {
@@ -200,40 +201,146 @@ func (r *adfRenderer) renderNonDelimiterText(node ADFNode) string {
 	return text
 }
 
-// renderInlineNodes はインライン要素を連結する。
-// 同じデリミタ系マークを持つ隣接テキストノードは1つのrunに結合してから囲む
-func (r *adfRenderer) renderInlineNodes(nodes []ADFNode) string {
-	delimOf := map[string]string{}
-	for _, d := range mdDelimiters {
-		delimOf[d.mark] = d.delim
+// inlineSegment は段落の中の 1 区間。強調のまとまりか、それ以外の変換済みの文字列
+type inlineSegment struct {
+	text  string   // 強調でない区間の変換済みの文字列
+	marks []string // 強調のまとまりのマーク（外側から順）。空なら強調でない区間
+	lead  string   // 強調のまとまりの先頭の空白（区切りの外に出す）
+	core  string   // 強調のまとまりの中身
+	trail string   // 強調のまとまりの末尾の空白（区切りの外に出す）
+	color *ADFMark // まとまり全体が同じ文字色のとき、その textColor（区切りの外側に span を置く）
+}
+
+// firstRune は区間を出力したときの先頭の文字を返す（空なら ok=false）。
+// 強調のまとまりは、区切りか HTML タグのどちらで出すかが決まっていないので、どちらでも記号になる '<' を返す
+func (s inlineSegment) firstRune() (rune, bool) {
+	if len(s.marks) == 0 {
+		if s.text == "" {
+			return 0, false
+		}
+		r, _ := utf8.DecodeRuneInString(s.text)
+		return r, true
 	}
+	if s.lead != "" {
+		r, _ := utf8.DecodeRuneInString(s.lead)
+		return r, true
+	}
+	if s.core == "" {
+		if s.trail == "" {
+			return 0, false
+		}
+		r, _ := utf8.DecodeRuneInString(s.trail)
+		return r, true
+	}
+	return '<', true
+}
+
+// renderInlineNodes はインライン要素を連結する。
+// 同じ強調のマークを持つ隣接テキストノードは 1 つのまとまりにしてから強調する。
+// 区切り（`**` など）は前後の文字から強調として成立するかを判定し、成立しないときは HTML タグで出す
+func (r *adfRenderer) renderInlineNodes(nodes []ADFNode) string {
+	segs := r.inlineSegments(nodes)
 	var sb strings.Builder
+	for i, seg := range segs {
+		if len(seg.marks) == 0 {
+			sb.WriteString(seg.text)
+			continue
+		}
+		sb.WriteString(seg.lead)
+		if seg.core != "" {
+			if seg.color != nil {
+				// 区切りの外側が span のタグ（記号）になるので、区切りは必ず成立する
+				sb.WriteString(applyTextColor(openDelims(seg.marks)+seg.core+closeDelims(seg.marks), *seg.color))
+			} else {
+				prev := boundaryRune
+				if out := sb.String(); out != "" {
+					prev, _ = utf8.DecodeLastRuneInString(out)
+				}
+				next := boundaryRune
+				if seg.trail != "" {
+					next, _ = utf8.DecodeRuneInString(seg.trail)
+				} else {
+					for _, s := range segs[i+1:] {
+						if r, ok := s.firstRune(); ok {
+							next = r
+							break
+						}
+					}
+				}
+				sb.WriteString(renderEmphasis(prev, seg.core, seg.marks, next))
+			}
+		}
+		sb.WriteString(seg.trail)
+	}
+	return sb.String()
+}
+
+// inlineSegments はインライン要素を、強調のまとまりとそれ以外の区間に分ける
+func (r *adfRenderer) inlineSegments(nodes []ADFNode) []inlineSegment {
+	var segs []inlineSegment
 	for i := 0; i < len(nodes); {
+		if nodes[i].Type == "mention" {
+			// メンションは太字で出す。ほかの強調と同じく、前後の文字から区切りか HTML タグかを決める
+			lead, core, trail := splitSurroundingSpace(mentionText(nodes[i]))
+			segs = append(segs, inlineSegment{marks: []string{"strong"}, lead: lead, core: core, trail: trail})
+			i++
+			continue
+		}
 		marks, ok := delimiterMarks(nodes[i])
-		if !ok {
-			sb.WriteString(r.renderInline(nodes[i]))
+		if !ok || len(marks) == 0 {
+			segs = append(segs, inlineSegment{text: r.renderInline(nodes[i])})
 			i++
 			continue
 		}
 		sig := strings.Join(marks, ",")
-		var group strings.Builder
 		j := i
 		for j < len(nodes) {
 			m2, ok2 := delimiterMarks(nodes[j])
 			if !ok2 || strings.Join(m2, ",") != sig {
 				break
 			}
-			group.WriteString(r.renderNonDelimiterText(nodes[j]))
 			j++
 		}
-		text := group.String()
-		for k := len(marks) - 1; k >= 0; k-- {
-			text = wrapDelimiter(text, delimOf[marks[k]])
-		}
-		sb.WriteString(text)
+		segs = append(segs, r.emphasisSegment(nodes[i:j], marks))
 		i = j
 	}
-	return sb.String()
+	return segs
+}
+
+// emphasisSegment は同じ強調のマークを持つテキストノードの並びを 1 つのまとまりにする。
+// 並び全体が同じ文字色なら、文字色の span は区切りの外側に置くため、中身には付けない
+func (r *adfRenderer) emphasisSegment(nodes []ADFNode, marks []string) inlineSegment {
+	color, sameColor := textColorOf(nodes[0])
+	if sameColor && applyTextColor("", color) == "" {
+		sameColor = false // 不正な色は span にしない
+	}
+	for _, n := range nodes[1:] {
+		c, ok := textColorOf(n)
+		if !ok || c.Attrs["color"] != color.Attrs["color"] {
+			sameColor = false
+			break
+		}
+	}
+	var raw strings.Builder
+	for _, n := range nodes {
+		raw.WriteString(n.Text)
+	}
+	lead, core, trail := splitSurroundingSpace(raw.String())
+	seg := inlineSegment{marks: marks, lead: lead, core: core, trail: trail}
+	if core == "" {
+		return seg
+	}
+	if sameColor {
+		seg.color = &color
+		return seg
+	}
+	// 文字色が混ざるときは、ノードごとに span を付けてから、先頭・末尾の空白を外に出す
+	var colored strings.Builder
+	for _, n := range nodes {
+		colored.WriteString(r.renderColorText(n))
+	}
+	seg.lead, seg.core, seg.trail = splitSurroundingSpace(colored.String())
+	return seg
 }
 
 // renderInline はインライン要素を変換する
@@ -266,15 +373,13 @@ func (r *adfRenderer) renderInline(node ADFNode) string {
 	}
 }
 
-// wrapDelimiter は前後の空白をデリミタの外側に保ったまま text をデリミタで囲む
+// wrapDelimiter は前後の空白（NBSP を含む）を区切りの外側に保ったまま text を区切りで囲む。
+// 空白だけの text には区切りを付けない
 func wrapDelimiter(text, delimiter string) string {
-	core := strings.Trim(text, " \t\n")
+	lead, core, trail := splitSurroundingSpace(text)
 	if core == "" {
 		return text
 	}
-	start := strings.Index(text, core)
-	lead := text[:start]
-	trail := text[start+len(core):]
 	return lead + delimiter + core + delimiter + trail
 }
 
@@ -308,21 +413,44 @@ func applyTextColor(text string, mark ADFMark) string {
 	return `<span style="color: ` + color + `">` + text + `</span>`
 }
 
-// renderText はテキストノードにマークを適用して変換する
+// renderText はテキストノードにマークを適用して変換する。
+// 強調（太字・斜体・取り消し線）は最も内側に置く。外側がリンク・タグ（記号）になるので区切りが必ず成立する。
+// インラインコードと組み合わさる強調は、コードの中に区切りを入れられないので、コードの外側を HTML タグで囲む
 func (r *adfRenderer) renderText(node ADFNode) string {
-	text := node.Text
-	// マークを逆順に適用（内側から外側へラップ）
+	var emph []string
+	isCode := false
+	for _, k := range emphasisKinds {
+		for _, m := range node.Marks {
+			if m.Type == k.mark {
+				emph = append(emph, k.mark)
+				break
+			}
+		}
+	}
+	for _, m := range node.Marks {
+		if m.Type == "code" {
+			isCode = true
+		}
+	}
+
+	var text string
+	if isCode {
+		text = codeSpan(node.Text)
+		if len(emph) > 0 && text != "" {
+			text = wrapHTMLEmphasis(text, emph)
+		}
+	} else {
+		text = node.Text
+		for i := len(emph) - 1; i >= 0; i-- {
+			k, _ := emphasisKindOf(emph[i])
+			text = wrapDelimiter(text, k.delim)
+		}
+	}
+
+	// 強調・コード以外のマークを逆順に適用（内側から外側へラップ）
 	for i := len(node.Marks) - 1; i >= 0; i-- {
 		mark := node.Marks[i]
 		switch mark.Type {
-		case "strong":
-			text = wrapDelimiter(text, "**")
-		case "em":
-			text = wrapDelimiter(text, "*")
-		case "code":
-			text = "`" + text + "`"
-		case "strike":
-			text = wrapDelimiter(text, "~~")
 		case "underline":
 			text = "<u>" + text + "</u>"
 		case "link":
@@ -881,14 +1009,19 @@ func statusColors(color string) (bg, fg string) {
 	}
 }
 
+// renderMention はメンションを太字にする。段落の中のメンションは renderInlineNodes が前後の文字を見て強調にする
 func (r *adfRenderer) renderMention(node ADFNode) string {
-	text := ""
+	return wrapDelimiter(mentionText(node), "**")
+}
+
+// mentionText はメンションの表示名（attrs.text）を返す
+func mentionText(node ADFNode) string {
 	if node.Attrs != nil {
 		if t, ok := node.Attrs["text"].(string); ok {
-			text = t
+			return t
 		}
 	}
-	return "**" + text + "**"
+	return ""
 }
 
 func (r *adfRenderer) renderEmoji(node ADFNode) string {
