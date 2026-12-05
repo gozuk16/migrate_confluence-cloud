@@ -564,7 +564,7 @@ func TestConvertADF_Mention(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(got, "**@John Doe**") {
+	if got != `<span class="mention">@John Doe</span>` {
 		t.Errorf("got %q, want mention", got)
 	}
 }

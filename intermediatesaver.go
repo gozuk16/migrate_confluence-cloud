@@ -23,7 +23,8 @@ type PageMetadata struct {
 	Position    *int     `toml:"position"`
 	CreatedAt   string   `toml:"created_at"`
 	UpdatedAt   string   `toml:"updated_at"`
-	AuthorID    string   `toml:"author_id"`
+	AuthorID    string   `toml:"author_id"`  // 最終更新者（version.authorId）
+	CreatorID   string   `toml:"creator_id"` // ページの作成者（authorId）。以前の中間データには無い
 	Version     int      `toml:"version"`
 	Labels      []string `toml:"labels"`
 	WebURL      string   `toml:"web_url"`
@@ -83,6 +84,7 @@ func (s *IntermediateSaver) SavePage(page *Page, spaceKey string, labels []Label
 		CreatedAt:  page.Version.CreatedAt,
 		UpdatedAt:  page.Version.CreatedAt,
 		AuthorID:   page.Version.AuthorID,
+		CreatorID:  page.AuthorID,
 		Version:    page.Version.Number,
 		Labels:     labelNames,
 		WebURL:     page.Links.WebUI,
@@ -171,6 +173,7 @@ func (s *IntermediateSaver) LoadPage(spaceKey, pageTitle string) (*Page, []Label
 		ParentID:   meta.ParentID,
 		ParentType: meta.ParentType,
 		Position:   meta.Position,
+		AuthorID:   meta.CreatorID,
 		Body: PageBody{
 			AtlasDocFormat: AtlasDocFormat{
 				Value:          string(jsonData),

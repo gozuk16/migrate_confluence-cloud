@@ -30,7 +30,7 @@ type SpaceCache struct {
 // UserCache はユーザー情報のキャッシュ
 type UserCache struct {
 	mu    sync.RWMutex
-	users map[string]string // accountId -> displayName
+	users map[string]UserInfo // accountId -> 表示名とアバター
 }
 
 // Page はConfluenceページ情報
@@ -42,6 +42,7 @@ type Page struct {
 	ParentID   string   `json:"parentId"`
 	ParentType string   `json:"parentType"` // "page" または "folder"
 	Position   *int     `json:"position"`   // 同一階層内の並び順。null と 0 を区別するためポインタ
+	AuthorID   string   `json:"authorId"`   // ページの作成者（version.authorId は最終更新者）
 	Body       PageBody `json:"body"`
 	Version    Version  `json:"version"`
 	Links      Links    `json:"_links"`
@@ -167,7 +168,7 @@ func NewConfluenceClient(baseURL, email, apiToken string) *ConfluenceClient {
 			spaces: make(map[string]*Space),
 		},
 		userCache: &UserCache{
-			users: make(map[string]string),
+			users: make(map[string]UserInfo),
 		},
 	}
 }
@@ -535,49 +536,6 @@ func (cc *ConfluenceClient) GetPageLabels(pageID string) ([]Label, error) {
 	}
 
 	return allLabels, nil
-}
-
-// GetUserDisplayName はアカウントIDからユーザーの表示名を取得する
-func (cc *ConfluenceClient) GetUserDisplayName(accountID string, deletedUsers map[string]string) string {
-	// キャッシュチェック
-	cc.userCache.mu.RLock()
-	if name, ok := cc.userCache.users[accountID]; ok {
-		cc.userCache.mu.RUnlock()
-		return name
-	}
-	cc.userCache.mu.RUnlock()
-
-	// 削除済みユーザーのマッピングチェック
-	if deletedUsers != nil {
-		if name, ok := deletedUsers[accountID]; ok {
-			cc.userCache.mu.Lock()
-			cc.userCache.users[accountID] = name
-			cc.userCache.mu.Unlock()
-			return name
-		}
-	}
-
-	// APIから取得
-	apiURL := fmt.Sprintf("%s/wiki/rest/api/user?accountId=%s", cc.baseURL, url.QueryEscape(accountID))
-
-	body, err := cc.doRequest("GET", apiURL)
-	if err != nil {
-		return accountID
-	}
-
-	var userResp struct {
-		DisplayName string `json:"displayName"`
-	}
-	if err := json.Unmarshal(body, &userResp); err != nil || userResp.DisplayName == "" {
-		return accountID
-	}
-
-	// キャッシュに保存
-	cc.userCache.mu.Lock()
-	cc.userCache.users[accountID] = userResp.DisplayName
-	cc.userCache.mu.Unlock()
-
-	return userResp.DisplayName
 }
 
 // extractCursor はnext URLからcursorパラメータを抽出する
