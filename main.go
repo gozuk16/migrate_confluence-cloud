@@ -47,7 +47,8 @@ func main() {
 	slog.SetDefault(logger)
 
 	if logLevel == slog.LevelDebug {
-		fmt.Println("デバッグモード: ログを debug.log に保存します")
+		// 標準出力はコマンドの結果（hugo-copy-source のコピー元など）に使うため、案内は標準エラーに出す
+		fmt.Fprintln(os.Stderr, "デバッグモード: ログを debug.log に保存します")
 	}
 
 	app := &cli.Command{
@@ -121,6 +122,7 @@ func main() {
 				},
 				Action: convertFromIntermediate,
 			},
+			hugoCopySourceCommand(),
 		},
 	}
 

@@ -309,8 +309,23 @@ output/intermediate/
 | `make coverage` | テストカバレッジを計測し `coverage.html` を生成 |
 | `make lint` | `golangci-lint` でリントを実行 |
 | `make clean` | ビルド成果物・ログファイルを削除 |
-| `make sync-and-build` | Confluence 同期 → Hugo ビルド → Pagefind インデックス生成。移行するスペースは設定ファイルの `space_keys`（無ければ `default_space_key`）で決まる。`make sync-and-build SPACE_KEYS=A,B` で引数として渡すこともできる。失敗したスペースがあると、Hugo のビルドに進まずに止まる |
+| `make sync-and-build` | Confluence 同期 → Hugo ビルド → Pagefind インデックス生成。移行するスペースは設定ファイルの `space_keys`（無ければ `default_space_key`）で決まる。`make sync-and-build SPACE_KEYS=A,B` で引数として渡すこともできる。失敗したスペースがあると、Hugo のビルドに進まずに止まる。移行の出力を `hugo-site/content` にコピーするのは、出力先が別のディレクトリのときだけ（下記） |
 | `make hugo-serve` | Hugo 開発サーバーを起動（ローカル確認用） |
+
+### `make sync-and-build` で出力をコピーする条件
+
+`make sync-and-build` は、移行のあとで、移行の出力先（設定ファイルの `markdown_dir`）を Hugo のコンテンツディレクトリ（`hugo-site/content`）と比べ、コピーが必要かを決めます。比べるときは、相対パスをリポジトリのルート（`make` を実行するディレクトリ）から解決し、シンボリックリンクをたどった実体のディレクトリで比べます。同じディレクトリかどうかはパスの文字列ではなくファイルシステム上の同一性で比べるので、`./hugo-site/content/` のような書き方の違いや、大文字小文字を区別しないファイルシステム（macOS の既定）での大文字小文字の違いでは結果が変わりません。
+
+| `markdown_dir` | 動作 |
+|---|---|
+| `hugo-site/content`、またはその中のディレクトリ | 移行が Hugo のコンテンツディレクトリに直接書いているので、コピーしない |
+| 別のディレクトリ（既定の `output/markdown` など） | `markdown_dir` の中身を `hugo-site/content` にコピーする |
+| `hugo-site` のように、`hugo-site/content` を含むディレクトリ | コピーすると自分自身の中に複製されるので、エラーで止まる |
+| 存在しないディレクトリ | エラーで止まる |
+
+この判定は `./migConfluence hugo-copy-source` で確かめられます。コピーが必要ならコピー元のディレクトリを 1 行で出力し、不要なら何も出力しません。
+
+以前の `make sync-and-build` は、設定に関係なく `output/markdown` をコピーしていました。`markdown_dir` が `hugo-site/content` のときは、`output/markdown` に残っていた古い出力で、移行したばかりのページを上書きしていました。`markdown_dir` を `hugo-site/content` にしているなら、ほかの設定（`attachments_dir` など）が `output/markdown` の下を指していない限り、`output/markdown` は使われないので削除してかまいません。
 
 ## ライセンス
 
