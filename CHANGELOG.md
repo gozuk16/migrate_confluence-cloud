@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed（make sync-and-build のコピーによる上書き）
+- `make sync-and-build` が、移行したばかりのページを古い出力で上書きする不具合を修正した。`make sync-and-build` は設定に関係なく `output/markdown` を `hugo-site/content` にコピーしていたため、設定の `markdown_dir` が `hugo-site/content` だと、`output/markdown` に残っていた以前の出力が、移行した直後のページに上書きされていた
+- 移行の出力先（`markdown_dir`）が `hugo-site/content` と別のディレクトリのときだけ、その出力先をコピーするようにした。同じディレクトリかその中なら、コピーしない。`hugo-site/content` を含むディレクトリ（`hugo-site` など）や、存在しないディレクトリが出力先ならエラーで止まる。コピー元は `output/markdown` に決め打ちせず、`markdown_dir` を使う
+- 判定のためのコマンド `migConfluence hugo-copy-source` を追加した。設定ファイルを読み、コピーが必要ならコピー元を 1 行で出力し、不要なら何も出力しない。パスはリポジトリのルートから解決し、シンボリックリンクをたどってからファイルシステム上の同一性で比べる（大文字小文字だけが違うパスも同じディレクトリとみなす）
+- `LOG_LEVEL=DEBUG` のときの「デバッグモード: …」の案内を、標準出力から標準エラーに移した。`hugo-copy-source` の出力に混ざらないようにするため
+
 ### Added（複数のスペースの移行）
 - `space` コマンドで、複数のスペースを 1 回の実行で移行できるようにした。設定ファイルの `[search]` の `space_keys`（例: `space_keys = ["SCRUM", "~5570…"]`）か、引数の `--space-key` で指定する。`--space-key` は複数回指定でき、カンマで区切ることもできる。スペースは指定した順番に処理する
 - 移行するスペースは、引数の `--space-key`、設定ファイルの `space_keys`、`default_space_key` の順番で、最初に見つかった指定を使う。従来の `default_space_key` だけの設定ファイルと、`--space-key` を 1 つ渡す使い方は、そのまま動く

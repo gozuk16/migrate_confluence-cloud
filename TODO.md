@@ -11,6 +11,16 @@
 
 ## 完了
 
+- [x] make sync-and-build のコピーが、output/markdown の古い出力で新しい出力を上書きする問題（ブランチ: fix/sync-and-build-copy）
+  - 原因: sync-and-build は `cp -r output/markdown/. hugo-site/content/` を必ず実行する。設定の markdown_dir が hugo-site/content だと、移行は hugo-site/content に直接書き、そのあと output/markdown に残っていた古い出力（2026-06 のもの。SCRUM の 3 ページの index.md が古かった）で上書きしていた
+  - [x] 設定の markdown_dir を読んでコピー元を決めるコマンド `hugo-copy-source` を追加する（hugo-site/content と同じ・その中ならコピーしない。hugo-site/content を含む・存在しないならエラー。同一性は os.SameFile で比べる）
+  - [x] Makefile の sync-and-build をそのコマンドで書き換える
+  - [x] テスト追加（hugosync_test.go）、make test 成功、make lint 0 件
+  - [x] README・CHANGELOG の更新
+  - [x] make sync-and-build を実際に動かし、「コピーしません」と表示され、3 ページの index.md が古い出力と異なったままであることを確認。修正前の cp を写しに実行すると上書きされることも確認。コピーする分岐はスクラッチのディレクトリで確認
+  - [x] サブエージェントでコードレビューし、指摘を反映（大文字小文字だけが違うパスを別のディレクトリと判定していたので os.SameFile で比べる。LOG_LEVEL=DEBUG の案内を標準エラーに移す。境界の名前・ファイル・コマンドの出力のテストを追加。Makefile のメッセージと README を修正）
+  - [x] push して PR を作成し、作業ツリーを main に戻す
+
 - [x] 複数のスペースの移行と、トップページのスペース名の表示（ブランチ: feature/multi-space。テーマの変更は不要）
   - 調査（2026-11-21）: ユーザースペース（`~5570…`、type=personal）が移行されないのは、ツールが `default_space_key`（SCRUM）の 1 スペースしか移行しないため。API ではスペースも 4 ページも読める。`--space-key` で渡せば変換でき、Hugo の URL も `/~5570…/` で生成される
   - [x] 設定ファイルの `space_keys` と、`--space-key` の複数指定・カンマ区切り（優先順位: 引数 > space_keys > default_space_key。上位が空なら下位を使う）
