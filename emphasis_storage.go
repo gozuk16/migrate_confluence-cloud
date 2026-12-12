@@ -105,6 +105,13 @@ func storageNeighborRune(n *html.Node, before bool) rune {
 			if sib.Type == html.ElementNode && strings.EqualFold(sib.Data, "br") {
 				return boundaryRune
 			}
+			// メンションの span は HTML のまま出すので、隣の文字はタグの記号になる
+			if isMentionSpan(sib) {
+				if before {
+					return '>'
+				}
+				return '<'
+			}
 			if text := nodeText(sib); text != "" {
 				var r rune
 				if before {
@@ -130,14 +137,7 @@ func sibling(n *html.Node, before bool) *html.Node {
 	return n.NextSibling
 }
 
-// nodeText はノードの中の文字をすべて連結して返す
-func nodeText(n *html.Node) string {
-	if n.Type == html.TextNode {
-		return n.Data
-	}
-	var sb strings.Builder
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		sb.WriteString(nodeText(c))
-	}
-	return sb.String()
+// isMentionSpan は n が mentionPlugin の残すメンションの span かを返す
+func isMentionSpan(n *html.Node) bool {
+	return n.Type == html.ElementNode && strings.EqualFold(n.Data, "span") && getAttr(n, "class") == "mention"
 }

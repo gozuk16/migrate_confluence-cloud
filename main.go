@@ -146,8 +146,8 @@ func fetchPage(ctx context.Context, cmd *cli.Command) error {
 
 	client := NewConfluenceClient(cfg.Confluence.URL, cfg.Confluence.Email, cfg.Confluence.APIToken)
 	conv := NewConverter(cfg.Display.IgnoredMacros, cfg.DeletedUsers)
-	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) string {
-		return client.GetUserDisplayName(accountID, cfg.DeletedUsers)
+	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) UserInfo {
+		return client.GetUser(accountID, cfg.DeletedUsers)
 	})
 	setupDrawio(writer, cfg)
 
@@ -299,8 +299,8 @@ func fetchSpace(ctx context.Context, cmd *cli.Command) error {
 
 	client := NewConfluenceClient(cfg.Confluence.URL, cfg.Confluence.Email, cfg.Confluence.APIToken)
 	conv := NewConverter(cfg.Display.IgnoredMacros, cfg.DeletedUsers)
-	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) string {
-		return client.GetUserDisplayName(accountID, cfg.DeletedUsers)
+	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) UserInfo {
+		return client.GetUser(accountID, cfg.DeletedUsers)
 	})
 	setupDrawio(writer, cfg)
 
@@ -412,12 +412,13 @@ func convertFromIntermediate(ctx context.Context, cmd *cli.Command) error {
 
 	intermediateSaver := NewIntermediateSaver(cfg.Output.IntermediateDir)
 	conv := NewConverter(cfg.Display.IgnoredMacros, cfg.DeletedUsers)
-	// convert はオフライン変換のため API でのユーザー解決は行わず、deletedUsers マッピングのみで解決する
-	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) string {
+	// convert はオフライン変換のため API でのユーザー解決は行わず、deletedUsers マッピングのみで解決する。
+	// アバターは取得しない（テーマが名前の頭文字を表示する）
+	writer := NewMDWriter(cfg.Output.MarkdownDir, conv, func(accountID string) UserInfo {
 		if name, ok := cfg.DeletedUsers[accountID]; ok {
-			return name
+			return UserInfo{Name: name}
 		}
-		return accountID
+		return UserInfo{Name: accountID}
 	})
 	setupDrawio(writer, cfg)
 

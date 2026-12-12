@@ -44,7 +44,7 @@ func TestConvertADF_EmphasisFlanking(t *testing.T) {
 				adfMarked(" さん、ようこそ!"+nbsp, "strong"),
 				adfText("まず"),
 			),
-			want: "👋" + nbsp + "**@Kenichiro GOZU** **さん、ようこそ!**" + nbsp + "まず",
+			want: "👋" + nbsp + `<span class="mention">@Kenichiro GOZU</span> **さん、ようこそ!**` + nbsp + "まず",
 		},
 		{
 			name: "まとまり全体が同じ文字色なら span を区切りの外側に置く",
@@ -116,14 +116,14 @@ func TestConvertADF_EmphasisFlanking(t *testing.T) {
 			want: "これは<u>**「下線」**</u>です",
 		},
 		{
-			name: "直前が文字のメンションは HTML タグにする",
+			name: "メンションは前後の文字にかかわらず span にする",
 			adf:  adfPara(adfText("こんにちは"), `{"type":"mention","attrs":{"text":"@Ken"}}`, adfText("さん")),
-			want: "こんにちは<strong>@Ken</strong>さん",
+			want: `こんにちは<span class="mention">@Ken</span>さん`,
 		},
 		{
-			name: "直前が空白のメンションは区切りのまま",
-			adf:  adfPara(adfText("cc: "), `{"type":"mention","attrs":{"text":"@Ken"}}`),
-			want: "cc: **@Ken**",
+			name: "メンションの直後の太字は、span の閉じタグの記号を前の文字として判定する",
+			adf:  adfPara(`{"type":"mention","attrs":{"text":"@Ken"}}`, adfMarked("「x」", "strong"), adfText("、")),
+			want: `<span class="mention">@Ken</span>**「x」**、`,
 		},
 		{
 			name: "表示名が空のメンションは何も出さない",
@@ -224,6 +224,8 @@ func TestConvert_EmphasisFlanking(t *testing.T) {
 		{"span の中は span の外側の文字で判定する", `<p>あ<span style="color: red"><strong>「x」</strong></span>い</p>`, "あ<strong>「x」</strong>い"},
 		{"リンクの中は区切りのまま", `<p>あ<a href="http://x"><strong>「x」</strong></a>い</p>`, "あ[**「x」**](http://x)い"},
 		{"改行の後は空白として扱う", `<p>あ<br/><strong>「x」</strong>、</p>`, "あ  \n**「x」**、"},
+		{"メンションの直後の太字は span の閉じタグの記号で判定する", `<p><ac:link><ri:user ri:account-id="zzz"/></ac:link><strong>「x」</strong>、</p>`, `<span class="mention">@zzz</span>**「x」**、`},
+		{"メンションの直前の太字は span の開きタグの記号で判定する", `<p>、<strong>「x」</strong><ac:link><ri:user ri:account-id="zzz"/></ac:link></p>`, `、**「x」**<span class="mention">@zzz</span>`},
 		{"エスケープした記号で終わる", `<p>a<strong>x*</strong>b</p>`, "a<strong>x\\*</strong>b"},
 		{"NBSP だけの太字", `<p>a<strong>&nbsp;</strong>b</p>`, "a\u00a0b"},
 	}
