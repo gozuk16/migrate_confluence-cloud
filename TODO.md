@@ -6,10 +6,27 @@
 
 ## 未着手
 
+- [ ] 本文・コメントの中に `{{<` `{{%` があると、Hugo がショートコードとして解釈する（未定義ならビルドが失敗する）。feature/user-display より前からある（コメントもページの本文の Markdown に入る）
+
 - [ ] draw.io のマクロのレイヤーの指定（`aspect` の 2 つ目以降）を再現するかの検討。draw.io のコマンドの `--layers` は SVG では働かない。図ファイルの写しでレイヤーを `visible="0"` にすると SVG から外れること、ビューアは `layerIds` で絞れることは確認済み（2026-11-15）
 - [ ] 2 ページ目以降を指定した実際の draw.io マクロが移行対象に出てきたら、表示を確かめる（`aspectHash` とページごとのプレビュー画像の有無も）
 
 ## 完了
+
+- [x] ユーザー名の見た目を migrate_jira-cloud・hugo-theme-issues に揃える（親: feature/user-display、テーマ: feature/user-display）
+  - 調査（2026-12-05）: 本文のメンションは `**@名前**`（storage format は `<strong>@名前</strong>`）、コメントの投稿者は `<h3>コメント 1</h3>` と `**投稿者:** 名前`、ページの作成者は表示していない。参考実装は、メンションが `<span class="mention">@名前</span>`（丸い枠のラベル型の CSS）、コメントが comment ショートコード（丸いアバター・太字の名前・灰色の日時・区切り線・字下げした本文）
+  - 調査（2026-12-05）: ユーザーの API（/wiki/rest/api/user）でメールアドレスを取得できた（API トークンの持ち主のユーザーで確認）。このユーザーは Gravatar（d=404）にアイコンがある。Confluence のアバター（profilePicture.path）は Gravatar にリダイレクトされる。ページの `authorId` が作成者で、`version.authorId` は最終更新者
+  - [x] ユーザーの解決: 表示名とアバター（Gravatar の URL → Confluence のアバター画像をダウンロード → 無し）を返す。メールアドレスは保持・出力しない。SVG のアバターは使わない
+  - [x] メンション: ADF・storage format とも `<span class="mention">@名前</span>`。名前が空なら accountId から表示名を引く（storage format は html-to-markdown が span を消すので、メンションの span だけ残す描画を追加）
+  - [x] コメント: comment ショートコードで出す。見出しの番号はなくし、返信は depth で字下げする
+  - [x] ページの作成者: front matter に `author`・`author_avatar` を出す。中間データに作成者の ID（creator_id）を保存する。front matter の date は最終更新の日時なので、テーマには「最終更新」と表示する
+  - [x] ダウンロードしたアバターはページのフォルダに置く（`avatar-<accountId のハッシュ>.<拡張子>`。使わなくなったものは消す）
+  - [x] テーマ: `.mention` の CSS、comment ショートコード、アバターの partial（画像が無いときは頭文字の丸。英字は 2 文字、それ以外は 1 文字）、ページの作成者をタイトルの下に表示
+  - [x] テスト追加（user_test.go）、make test 成功、make lint 0 件
+  - [x] README・CHANGELOG の更新（テーマには README・CHANGELOG が無いので、使い方はテンプレートのコメントに書いた）
+  - [x] 両スペースを再移行し、localhost:1313 で確認: 作成者（Gravatar のアイコン・名前・最終更新日）、メンションのラベル、コメント（返信の字下げ）が表示される。頭文字の丸とページのフォルダの画像は、スクラッチのサイトで確認（実データの人は Gravatar にアイコンがあるため）
+  - [x] サブエージェントでレビューし、指摘を反映（表示名が `\` で終わるとショートコードの引数が壊れてサイトのビルドが失敗するので、引数をバッククォートの raw 文字列で出す。表示名を引けない作成者は出さない。API の失敗をキャッシュしない。使わなくなったアバターは変換器が付けた名前のものだけを消す。ホストが変わるリダイレクトでは認証のヘッダーを外す。Gravatar の失敗のログに URL（ハッシュ）を出さない。頭文字の端のケースと最終更新日の UTC を直す。テストを追加）
+  - [x] push して PR を作成（テーマ → 親の順にマージできるようにする）
 
 - [x] make sync-and-build のコピーが、output/markdown の古い出力で新しい出力を上書きする問題（ブランチ: fix/sync-and-build-copy）
   - 原因: sync-and-build は `cp -r output/markdown/. hugo-site/content/` を必ず実行する。設定の markdown_dir が hugo-site/content だと、移行は hugo-site/content に直接書き、そのあと output/markdown に残っていた古い出力（2026-06 のもの。SCRUM の 3 ページの index.md が古かった）で上書きしていた

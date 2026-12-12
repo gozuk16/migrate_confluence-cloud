@@ -23,6 +23,7 @@ import (
 type Converter struct {
 	ignoredMacros     []string
 	deletedUsers      map[string]string
+	resolveName       func(accountID string) string // メンションの表示名を accountId から引く。nil なら deletedUsers だけを使う
 	unsupportedMu     sync.Mutex
 	unsupportedMacros map[string]int
 	unsupportedElems  map[string]int
@@ -118,6 +119,38 @@ func (c *Converter) WriteUnsupportedReport(path string) error {
 // gfmAlertRe はエスケープされた [!TYPE] パターンを検出する
 var gfmAlertRe = regexp.MustCompile(`(?m)^(> )\\?\[!(NOTE|WARNING|CAUTION|TIP)\\?\]$`)
 
+// mentionPlugin は前処理で出したメンションの span（class="mention"）を、HTML のまま Markdown に残す。
+// html-to-markdown は既定で span のタグを消して中身だけを出すため
+type mentionPlugin struct{}
+
+func (p *mentionPlugin) Name() string { return "mention" }
+
+func (p *mentionPlugin) Init(conv *converter.Converter) error {
+	conv.Register.RendererFor("span", converter.TagTypeInline,
+		func(ctx converter.Context, w converter.Writer, n *html.Node) converter.RenderStatus {
+			if getAttr(n, "class") != "mention" {
+				return converter.RenderTryNext
+			}
+			if _, err := w.WriteString(mentionHTML(nodeText(n))); err != nil {
+				slog.Warn("メンションの書き込みに失敗しました", "error", err)
+			}
+			return converter.RenderSuccess
+		}, converter.PriorityEarly)
+	return nil
+}
+
+// nodeText はノードの中の文字をすべて連結して返す
+func nodeText(n *html.Node) string {
+	if n.Type == html.TextNode {
+		return n.Data
+	}
+	var sb strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		sb.WriteString(nodeText(c))
+	}
+	return sb.String()
+}
+
 // taskListPlugin はGFMタスクリストを処理するカスタムプラグイン
 type taskListPlugin struct{}
 
@@ -196,6 +229,7 @@ func (c *Converter) Convert(xhtml string) (string, error) {
 			table.NewTablePlugin(),
 			strikethrough.NewStrikethroughPlugin(),
 			&taskListPlugin{},
+			&mentionPlugin{},
 		),
 	)
 
@@ -225,7 +259,34 @@ func (c *Converter) ConvertADFPage(adfJSON string, attachmentMap map[string]stri
 
 // ConvertADFPageWith は ConvertADFPage に加えて、ページごとの情報（draw.io の図を SVG にする関数など）を受け取る
 func (c *Converter) ConvertADFPageWith(adfJSON string, opts adfOptions) (adfResult, error) {
+	if opts.userName == nil {
+		opts.userName = c.userName
+	}
 	return convertADFPageWith(adfJSON, opts)
+}
+
+// SetUserNameResolver は、メンションの表示名を accountId から引く関数を設定する
+func (c *Converter) SetUserNameResolver(resolve func(accountID string) string) {
+	c.resolveName = resolve
+}
+
+// userName は accountId の表示名を返す。
+// 設定した関数（SetUserNameResolver）、削除済みユーザーの対応表の順で引き、どちらにも無ければ accountId を返す
+func (c *Converter) userName(accountID string) string {
+	if c.resolveName != nil {
+		if name := c.resolveName(accountID); name != "" {
+			return name
+		}
+	}
+	if name, ok := c.deletedUsers[accountID]; ok {
+		return name
+	}
+	return accountID
+}
+
+// mentionHTML はメンションを、テーマの .mention で表示する span にする。name の先頭の @ は 1 つにまとめる
+func mentionHTML(name string) string {
+	return `<span class="mention">@` + html.EscapeString(strings.TrimPrefix(name, "@")) + `</span>`
 }
 
 // preprocess はConfluence固有要素を標準HTMLに変換する
@@ -696,14 +757,7 @@ func (c *Converter) processLink(buf *bytes.Buffer, node *html.Node) {
 
 	// ri:userへのリンク（ユーザーメンション）
 	if riUser != nil {
-		accountID := getAttr(riUser, "ri:account-id")
-		displayName := accountID
-		if c.deletedUsers != nil {
-			if name, ok := c.deletedUsers[accountID]; ok {
-				displayName = name
-			}
-		}
-		fmt.Fprintf(buf, "<strong>@%s</strong>", html.EscapeString(displayName))
+		buf.WriteString(mentionHTML(c.userName(getAttr(riUser, "ri:account-id"))))
 		return
 	}
 

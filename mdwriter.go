@@ -14,7 +14,7 @@ import (
 type MDWriter struct {
 	outputDir   string
 	converter   *Converter
-	resolveUser func(accountID string) string // accountId → 表示名。nil の場合は解決しない
+	resolveUser func(accountID string) UserInfo // accountId → 表示名とアバター。nil の場合は解決しない
 
 	drawioEnabled  bool           // draw.io の図を SVG にするか（SetDrawioExporter を呼ぶと true）
 	drawio         DrawioExporter // draw.io の図を SVG にする。使えないときは nil
@@ -66,7 +66,11 @@ func (w *MDWriter) drawioSVGFunc(spaceKey, pageTitle string) drawioSVGFunc {
 }
 
 // NewMDWriter は新しいMDWriterを作成する
-func NewMDWriter(outputDir string, converter *Converter, resolveUser func(accountID string) string) *MDWriter {
+func NewMDWriter(outputDir string, converter *Converter, resolveUser func(accountID string) UserInfo) *MDWriter {
+	if resolveUser != nil && converter != nil {
+		// 本文のメンションで表示名が空のとき、accountId から表示名を引く
+		converter.SetUserNameResolver(func(accountID string) string { return resolveUser(accountID).Name })
+	}
 	return &MDWriter{
 		outputDir:   outputDir,
 		converter:   converter,
@@ -110,13 +114,17 @@ func (w *MDWriter) WritePage(page *Page, spaceKey, spaceTitle, parentTitle strin
 	for _, a := range attachments {
 		keep[sanitizeFilename(a.Title)] = true
 	}
-	for _, prefix := range []string{roadmapFilePrefix, drawioFilePrefix} {
-		stale, err := filepath.Glob(filepath.Join(pageDir, prefix+"*.svg"))
+	for _, pattern := range []string{roadmapFilePrefix + "*.svg", drawioFilePrefix + "*.svg", avatarFilePrefix + "*"} {
+		stale, err := filepath.Glob(filepath.Join(pageDir, pattern))
 		if err != nil {
 			return fmt.Errorf("古いファイルの検索に失敗しました: %w", err)
 		}
 		for _, p := range stale {
 			if keep[filepath.Base(p)] {
+				continue
+			}
+			// アバターは、この変換器が付けた名前（avatar-<12 桁の 16 進数>.<拡張子>）のものだけを消す
+			if strings.HasPrefix(pattern, avatarFilePrefix) && !avatarFileRe.MatchString(filepath.Base(p)) {
 				continue
 			}
 			if err := os.Remove(p); err != nil {
@@ -289,8 +297,20 @@ func (w *MDWriter) generateContent(page *Page, spaceKey, spaceTitle, parentTitle
 		slog.Warn("変換時の警告", "pageTitle", page.Title, "detail", msg)
 	}
 
+	// 本文と一緒に書き出すファイル（ロードマップ・draw.io の SVG、ダウンロードしたアバター）
+	files := res.Files
+
 	// Front Matter
-	sb.WriteString(w.generateFrontMatter(page, spaceKey, spaceTitle, parentTitle, labels, res.Properties))
+	// 作成者は、表示名を引けたときだけ出す。
+	// 引けないとき（convert コマンドで deletedUsers に無い人、API の失敗）は表示名が accountId のままで、
+	// それをすべてのページのタイトルの下に出しても役に立たないため
+	var author, authorAvatar string
+	if creatorID := pageCreatorID(page); w.resolveUser != nil && creatorID != "" {
+		if name, icon := w.pageUser(creatorID, &files); name != creatorID {
+			author, authorAvatar = name, icon
+		}
+	}
+	sb.WriteString(w.generateFrontMatter(page, spaceKey, spaceTitle, parentTitle, labels, res.Properties, author, authorAvatar))
 
 	// ページ本文
 	if convErr != nil {
@@ -311,72 +331,46 @@ func (w *MDWriter) generateContent(page *Page, spaceKey, spaceTitle, parentTitle
 	// コメントセクション
 	if len(comments) > 0 {
 		sb.WriteString("\n## コメント\n\n")
-		// numbering は各深さのカレント番号を保持する（numbering[0]=トップレベルコメント番号,
-		// numbering[1]=直近の親に対する返信番号, ...）。Depth が浅くなったら深い側をリセットする。
-		numbering := []int{}
+		// コメントはテーマの comment ショートコードで出す（投稿者のアバター・名前・日時と本文）。
+		// 返信は depth（返信の深さ）を渡し、テーマが字下げする
 		for _, comment := range comments {
 			depth := comment.Depth
 			if depth < 0 {
 				depth = 0
 			}
-			for len(numbering) <= depth {
-				numbering = append(numbering, 0)
-			}
-			numbering[depth]++
-			numbering = numbering[:depth+1]
-
-			parts := make([]string, len(numbering))
-			for i, n := range numbering {
-				parts[i] = fmt.Sprintf("%d", n)
-			}
-			label := strings.Join(parts, "-")
-
-			headingLevel := 3 + depth
-			if headingLevel > 6 {
-				headingLevel = 6
-			}
-
 			authorID := comment.Version.AuthorID
-			if authorID == "" {
-				authorID = "unknown"
+			name, icon := w.pageUser(authorID, &files)
+			if name == "" {
+				name = "unknown"
 			}
-			authorName := authorID
-			if w.resolveUser != nil && authorID != "unknown" {
-				authorName = w.resolveUser(authorID)
-			}
-			createdAt := formatDate(comment.Version.CreatedAt)
 
-			// Depth>=1 のリプライは div でインデント
+			fmt.Fprintf(&sb, `{{< comment name=%s`, shortcodeParam(name))
+			if icon != "" {
+				fmt.Fprintf(&sb, ` icon=%s`, shortcodeParam(icon))
+			}
+			fmt.Fprintf(&sb, ` created=%s`, shortcodeParam(formatDate(comment.Version.CreatedAt)))
 			if depth > 0 {
-				marginLeft := depth * 2
-				fmt.Fprintf(&sb, "<div style=\"margin-left: %dem\">\n\n", marginLeft)
+				fmt.Fprintf(&sb, ` depth="%d"`, depth)
 			}
-
-			// 個別コメント見出しを HTML タグで出力（目次から除外）
-			fmt.Fprintf(&sb, "<h%d>コメント %s</h%d>\n\n", headingLevel, label, headingLevel)
-			fmt.Fprintf(&sb, "**投稿者:** %s  \n", authorName)
-			fmt.Fprintf(&sb, "**日時:** %s\n\n", createdAt)
+			sb.WriteString(" >}}\n")
 
 			commentMarkdown, err := w.converter.Convert(comment.Body.Storage.Value)
 			if err != nil {
 				fmt.Fprintf(&sb, "<!-- 変換エラー: %v -->\n", err)
 			} else {
 				sb.WriteString(commentMarkdown)
-				sb.WriteString("\n\n")
+				sb.WriteString("\n")
 			}
-
-			// Depth>=1 のリプライは div をクローズ
-			if depth > 0 {
-				sb.WriteString("</div>\n\n")
-			}
+			sb.WriteString("{{< /comment >}}\n\n")
 		}
 	}
 
-	return sb.String(), res.Files, nil
+	return sb.String(), files, nil
 }
 
 // generateFrontMatter はHugo Front Matter (TOML形式) を生成する
-func (w *MDWriter) generateFrontMatter(page *Page, spaceKey, spaceTitle, parentTitle string, labels []Label, props []PageProperty) string {
+// author・authorAvatar はページの作成者の表示名とアバター（空なら出力しない）
+func (w *MDWriter) generateFrontMatter(page *Page, spaceKey, spaceTitle, parentTitle string, labels []Label, props []PageProperty, author, authorAvatar string) string {
 	var sb strings.Builder
 
 	sb.WriteString("+++\n")
@@ -394,6 +388,14 @@ func (w *MDWriter) generateFrontMatter(page *Page, spaceKey, spaceTitle, parentT
 		fmt.Fprintf(&sb, "space_title = %q\n", spaceTitle)
 	}
 	fmt.Fprintf(&sb, "page_id = %q\n", page.ID)
+
+	// ページの作成者。テーマがタイトルの下にアバターと名前を表示する
+	if author != "" {
+		fmt.Fprintf(&sb, "author = %q\n", author)
+		if authorAvatar != "" {
+			fmt.Fprintf(&sb, "author_avatar = %q\n", authorAvatar)
+		}
+	}
 
 	if parentTitle != "" {
 		fmt.Fprintf(&sb, "parent = %q\n", parentTitle)

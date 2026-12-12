@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed（ユーザー名の見た目）
+- ユーザー名の見た目を、Jira 用の移行ツール（migrate_jira-cloud と hugo-theme-issues）に揃えた（テーマの更新が必要）
+- 本文のメンションを、太字（`**@名前**`、storage format では `<strong>@名前</strong>`）から `<span class="mention">@名前</span>` に変えた。テーマが丸い枠のラベルで表示する。ADF のメンションの表示名が空のときは、accountId から表示名を引く。storage format のメンションも、削除済みユーザーの対応表だけでなく API で表示名を引くようにした
+- コメントを、見出し（`<h3>コメント 1</h3>`）と `**投稿者:**`・`**日時:**` の行から、テーマの `{{< comment >}}` ショートコードに変えた。投稿者のアバター・名前・日時と本文を表示し、返信は深さ（`depth`）に応じて字下げする。コメントの番号は出さない
+- ページの作成者を front matter の `author`・`author_avatar` に出すようにした。テーマがタイトルの下に、アバター・名前・最終更新日を表示する。作成者は API の `authorId`（ページを作った人）で、中間データにも `creator_id` として保存する
+- アバターは、Gravatar の画像の URL（メールアドレスを取得でき、Gravatar にアイコンがあるとき）、ページのフォルダに置いた Confluence のアバター画像、名前の頭文字の丸の順で決める。メールアドレスはログやファイルに書き出さない。詳しくは README の「ユーザーの表示」
+
 ### Fixed（make sync-and-build のコピーによる上書き）
 - `make sync-and-build` が、移行したばかりのページを古い出力で上書きする不具合を修正した。`make sync-and-build` は設定に関係なく `output/markdown` を `hugo-site/content` にコピーしていたため、設定の `markdown_dir` が `hugo-site/content` だと、`output/markdown` に残っていた以前の出力が、移行した直後のページに上書きされていた
 - 移行の出力先（`markdown_dir`）が `hugo-site/content` と別のディレクトリのときだけ、その出力先をコピーするようにした。同じディレクトリかその中なら、コピーしない。`hugo-site/content` を含むディレクトリ（`hugo-site` など）や、存在しないディレクトリが出力先ならエラーで止まる。コピー元は `output/markdown` に決め打ちせず、`markdown_dir` を使う
